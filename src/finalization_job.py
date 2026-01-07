@@ -2,6 +2,7 @@
 
 import pandas as pd
 import os
+import logging
 from typing import List, Optional
 from datetime import datetime
 import pytz
@@ -10,13 +11,18 @@ from .data_fetcher import fetch_stock_data_by_days, get_current_price
 from .heiken_ashi import calculate_heiken_ashi
 import yfinance as yf
 
+# Get logger (will use root logger configured in script)
+logger = logging.getLogger()
 
-def get_today_heiken_ashi(symbol: str) -> Optional[dict]:
+
+def get_today_heiken_ashi(symbol: str, candle1_date: Optional[datetime] = None) -> Optional[dict]:
     """
     Get today's current Heiken Ashi data for a stock using live price.
     
     Args:
         symbol: Stock symbol
+        candle1_date: Optional datetime for Candle 1 (trend detection date).
+                     If provided, only closes after this date (and before today) are included in previous_closes.
     
     Returns:
         Dictionary with today's and yesterday's HA data:
@@ -26,7 +32,7 @@ def get_today_heiken_ashi(symbol: str) -> Optional[dict]:
             'today_high': float,   # Today's HA high (so far)
             'today_low': float,    # Today's HA low (so far)
             'yesterday_close': float or None,  # Yesterday's HA close
-            'previous_closes': list  # List of previous days' closes (excluding today)
+            'previous_closes': list  # List of previous days' closes after candle1_date (excluding today)
         }
         or None if not available
     """
@@ -44,18 +50,59 @@ def get_today_heiken_ashi(symbol: str) -> Optional[dict]:
             return None
         
         # Get yesterday's HA close (needed to calculate today's HA open)
+        # Use second-to-last row if available (in case last row is today)
         yesterday_ha_close = None
-        if len(ha_df) >= 1:
+        if len(ha_df) >= 2:
+            yesterday_ha_close = float(ha_df.iloc[-2]['Close'])
+        elif len(ha_df) >= 1:
             yesterday_ha_close = float(ha_df.iloc[-1]['Close'])
         
         # Get yesterday's HA open (needed to calculate today's HA open)
+        # Use second-to-last row if available (in case last row is today)
         yesterday_ha_open = None
-        if len(ha_df) >= 1:
+        if len(ha_df) >= 2:
+            yesterday_ha_open = float(ha_df.iloc[-2]['Open'])
+        elif len(ha_df) >= 1:
             yesterday_ha_open = float(ha_df.iloc[-1]['Open'])
         
         # Get previous days' closes (excluding today)
+        # Only include closes after candle1_date (if provided) and before today
         previous_closes = []
-        for i in range(len(ha_df)):
+        today_date = datetime.now().date()
+        
+        for i in range(len(ha_df) - 1):  # Exclude last row (today)
+            row_date = ha_df.index[i]
+            if isinstance(row_date, datetime):
+                row_date = row_date.date()
+            elif hasattr(row_date, 'date'):
+                row_date = row_date.date()
+            else:
+                # Try to parse if it's a string
+                try:
+                    row_date = pd.to_datetime(row_date).date()
+                except:
+                    continue
+            
+            # Skip if this is today
+            if row_date >= today_date:
+                continue
+            
+            # If candle1_date is provided, only include dates after candle1_date
+            if candle1_date is not None:
+                candle1_date_only = candle1_date
+                if isinstance(candle1_date, datetime):
+                    candle1_date_only = candle1_date.date()
+                elif hasattr(candle1_date, 'date'):
+                    candle1_date_only = candle1_date.date()
+                else:
+                    try:
+                        candle1_date_only = pd.to_datetime(candle1_date).date()
+                    except:
+                        candle1_date_only = None
+                
+                if candle1_date_only is not None and row_date <= candle1_date_only:
+                    continue  # Skip dates on or before candle1_date
+            
             previous_closes.append(float(ha_df.iloc[i]['Close']))
         
         # Fetch today's intraday data to get today's Open, High, Low
@@ -112,7 +159,7 @@ def get_today_heiken_ashi(symbol: str) -> Optional[dict]:
         
         except Exception as e:
             # Fallback: if intraday fetch fails, use daily data
-            print(f"Warning: Could not fetch intraday data for {symbol}, using daily data: {e}")
+            logger.warning(f"Could not fetch intraday data for {symbol}, using daily data: {e}")
             today_candle = ha_df.iloc[-1]
             return {
                 'today_open': float(today_candle['Open']),
@@ -124,7 +171,7 @@ def get_today_heiken_ashi(symbol: str) -> Optional[dict]:
             }
     
     except Exception as e:
-        print(f"Error getting today's HA for {symbol}: {e}")
+        logger.error(f"Error getting today's HA for {symbol}: {e}")
         return None
 
 
@@ -146,12 +193,12 @@ def finalize_stocks(
     Returns:
         DataFrame with final stocks ready for investment
     """
-    print(f"Starting finalization job at {datetime.now()}")
+    logger.info(f"Starting finalization job at {datetime.now()}")
     
     # Read pool file
     if not os.path.exists(pool_file):
-        print(f"Pool file not found: {pool_file}")
-        print("Please run pool creation job first.")
+        logger.warning(f"Pool file not found: {pool_file}")
+        logger.warning("Please run pool creation job first.")
         # Create empty CSV
         empty_df = pd.DataFrame(columns=[
             'symbol', 'candle3_high', 'ha_open', 'ha_close', 'signal_date'
@@ -163,7 +210,7 @@ def finalize_stocks(
     pool_df = pd.read_csv(pool_file)
     
     if pool_df.empty:
-        print("Pool is empty. No stocks to finalize.")
+        logger.info("Pool is empty. No stocks to finalize.")
         # Create empty CSV
         empty_df = pd.DataFrame(columns=[
             'symbol', 'candle3_high', 'ha_open', 'ha_close', 'signal_date'
@@ -172,7 +219,7 @@ def finalize_stocks(
         empty_df.to_csv(output_file, index=False)
         return empty_df
     
-    print(f"Checking {len(pool_df)} stocks from pool...")
+    logger.info(f"Checking {len(pool_df)} stocks from pool...")
     
     final_stocks = []
     
@@ -180,21 +227,29 @@ def finalize_stocks(
         symbol = row['symbol']
         candle3_high = float(row['candle3_high'])
         
-        print(f"Checking {symbol}...", end=" ")
+        # Parse candle1_date from pool
+        candle1_date = None
+        if 'candle1_date' in row and pd.notna(row['candle1_date']):
+            try:
+                candle1_date = pd.to_datetime(row['candle1_date'])
+            except:
+                candle1_date = None
+        
+        logger.info(f"Checking {symbol}...")
         
         try:
-            # Get today's Heiken Ashi data
-            today_ha = get_today_heiken_ashi(symbol)
+            # Get today's Heiken Ashi data (pass candle1_date to filter previous_closes)
+            today_ha = get_today_heiken_ashi(symbol, candle1_date=candle1_date)
             
             if today_ha is None:
-                print("Failed to get today's Heiken Ashi data")
+                logger.warning("Failed to get today's Heiken Ashi data")
                 continue
             
             ha_open = today_ha['today_open']
             ha_close = today_ha['today_close']
             previous_closes = today_ha.get('previous_closes', [])
             
-            print(f"HA Open: {ha_open:.2f}, HA Close (current): {ha_close:.2f}, Candle 3 High: {candle3_high:.2f}", end=" ")
+            logger.info(f"HA Open: {ha_open:.2f}, HA Close (current): {ha_close:.2f}, Candle 3 High: {candle3_high:.2f}")
             
             # Check criteria:
             # 1. Today's open < Candle 3 high (breakout hasn't happened at open)
@@ -211,13 +266,13 @@ def finalize_stocks(
                         break
             
             if previous_breakout:
-                print("✗ Breakout happened earlier (previous day's close >= Candle 3 high)")
+                logger.info("✗ Breakout happened earlier (previous day's close >= Candle 3 high)")
             elif ha_open < candle3_high and ha_close > candle3_high:
                 # All criteria met: no previous breakout, today's open below, today's close above
                 breakout_today = True
             
             if breakout_today:
-                print("✓ BUY SIGNAL (breakout today)")
+                logger.info("✓ BUY SIGNAL (breakout today)")
                 final_stocks.append({
                     'symbol': symbol,
                     'candle3_high': candle3_high,
@@ -226,16 +281,16 @@ def finalize_stocks(
                     'signal_date': datetime.now()
                 })
             elif ha_close <= candle3_high:
-                print("✗ No breakout (HA close <= Candle 3 high)")
+                logger.info("✗ No breakout (HA close <= Candle 3 high)")
             elif ha_open >= candle3_high:
-                print("✗ Breakout already happened (HA open >= Candle 3 high)")
+                logger.info("✗ Breakout already happened (HA open >= Candle 3 high)")
             else:
-                print("✗ No signal")
+                logger.info("✗ No signal")
         
         except Exception as e:
-            print(f"Error: {e}")
+            logger.error(f"Error: {e}")
             import traceback
-            traceback.print_exc()
+            logger.error(traceback.format_exc())
             continue
     
     # Create DataFrame
@@ -247,12 +302,12 @@ def finalize_stocks(
         
         # Save to CSV
         final_df.to_csv(output_file, index=False)
-        print(f"\nFinalization completed. Found {len(final_df)} stocks with buy signals.")
-        print(f"Results saved to {output_file}")
+        logger.info(f"\nFinalization completed. Found {len(final_df)} stocks with buy signals.")
+        logger.info(f"Results saved to {output_file}")
         
         return final_df
     else:
-        print("\nFinalization completed. No stocks with buy signals found.")
+        logger.info("\nFinalization completed. No stocks with buy signals found.")
         # Create empty CSV with headers
         empty_df = pd.DataFrame(columns=[
             'symbol', 'candle3_high', 'ha_open', 'ha_close', 'signal_date'

@@ -8,11 +8,51 @@ import sys
 import os
 from datetime import datetime
 import pytz
+import logging
+from logging.handlers import TimedRotatingFileHandler
 
 # Add parent directory to path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.finalization_job import finalize_stocks
+
+
+def setup_logging():
+    """Setup logging with daily rotation."""
+    # Create logs directory if it doesn't exist
+    log_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'logs')
+    os.makedirs(log_dir, exist_ok=True)
+    
+    log_file = os.path.join(log_dir, 'finalization.log')
+    
+    # Configure logging with daily rotation
+    # Rotate at midnight, keep 30 days of logs
+    handler = TimedRotatingFileHandler(
+        log_file,
+        when='midnight',
+        interval=1,
+        backupCount=30,
+        encoding='utf-8'
+    )
+    
+    # Set format
+    formatter = logging.Formatter(
+        '%(asctime)s - %(levelname)s - %(message)s',
+        datefmt='%Y-%m-%d %H:%M:%S'
+    )
+    handler.setFormatter(formatter)
+    
+    # Configure root logger
+    logger = logging.getLogger()
+    logger.setLevel(logging.INFO)
+    logger.addHandler(handler)
+    
+    # Also log to stdout for cron output
+    console_handler = logging.StreamHandler(sys.stdout)
+    console_handler.setFormatter(formatter)
+    logger.addHandler(console_handler)
+    
+    return logger
 
 
 def is_trading_day() -> bool:
@@ -32,27 +72,30 @@ def is_trading_day() -> bool:
 
 def main():
     """Main entry point for the script."""
+    # Setup logging
+    logger = setup_logging()
+    
     ist = pytz.timezone('Asia/Kolkata')
     now_ist = datetime.now(ist)
     
-    print(f"Finalization Job - Started at {now_ist.strftime('%Y-%m-%d %H:%M:%S IST')}")
+    logger.info(f"Finalization Job - Started at {now_ist.strftime('%Y-%m-%d %H:%M:%S IST')}")
     
     # Validate it's a trading day
     if not is_trading_day():
-        print(f"Today is not a trading day. Skipping finalization.")
+        logger.info(f"Today is not a trading day. Skipping finalization.")
         sys.exit(0)
     
     try:
         # Run the finalization job
         result_df = finalize_stocks()
         
-        print(f"Finalization Job - Completed at {datetime.now(ist).strftime('%Y-%m-%d %H:%M:%S IST')}")
+        logger.info(f"Finalization Job - Completed at {datetime.now(ist).strftime('%Y-%m-%d %H:%M:%S IST')}")
         sys.exit(0)
     
     except Exception as e:
-        print(f"Error in finalization job: {e}")
+        logger.error(f"Error in finalization job: {e}")
         import traceback
-        traceback.print_exc()
+        logger.error(traceback.format_exc())
         sys.exit(1)
 
 

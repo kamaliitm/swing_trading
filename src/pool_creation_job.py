@@ -2,6 +2,7 @@
 
 import pandas as pd
 import os
+import logging
 from typing import List
 from datetime import datetime
 
@@ -12,6 +13,9 @@ from config.stocks import (
     NIFTY_500_STOCKS, LOOKBACK_DAYS,
     FILTER_BY_MARKET_CAP, MARKET_CAP_MIN_CRORES, MARKET_CAP_MAX_CRORES
 )
+
+# Get logger (will use root logger configured in script)
+logger = logging.getLogger()
 
 
 def check_reversal_already_crossed(
@@ -69,13 +73,13 @@ def create_pool(output_file: str = "data/pool.csv") -> pd.DataFrame:
     Returns:
         DataFrame with stocks that have detected trends (not yet breached)
     """
-    print(f"Starting pool creation job at {datetime.now()}")
+    logger.info(f"Starting pool creation job at {datetime.now()}")
     
     # Filter stocks by market cap if enabled
     stocks_to_scan = NIFTY_500_STOCKS
     if FILTER_BY_MARKET_CAP:
-        print(f"Market cap filtering enabled: {MARKET_CAP_MIN_CRORES} - {MARKET_CAP_MAX_CRORES} crores INR")
-        print("Filtering stocks by market cap...")
+        logger.info(f"Market cap filtering enabled: {MARKET_CAP_MIN_CRORES} - {MARKET_CAP_MAX_CRORES} crores INR")
+        logger.info("Filtering stocks by market cap...")
         filtered_stocks = []
         for symbol in NIFTY_500_STOCKS:
             market_cap = get_market_cap_crores(symbol)
@@ -83,30 +87,30 @@ def create_pool(output_file: str = "data/pool.csv") -> pd.DataFrame:
                 if MARKET_CAP_MIN_CRORES <= market_cap <= MARKET_CAP_MAX_CRORES:
                     filtered_stocks.append(symbol)
         stocks_to_scan = filtered_stocks
-        print(f"Found {len(stocks_to_scan)} stocks within market cap range (out of {len(NIFTY_500_STOCKS)} total)")
+        logger.info(f"Found {len(stocks_to_scan)} stocks within market cap range (out of {len(NIFTY_500_STOCKS)} total)")
     else:
-        print(f"Market cap filtering disabled - scanning all {len(NIFTY_500_STOCKS)} stocks")
+        logger.info(f"Market cap filtering disabled - scanning all {len(NIFTY_500_STOCKS)} stocks")
     
-    print(f"Scanning {len(stocks_to_scan)} stocks...")
+    logger.info(f"Scanning {len(stocks_to_scan)} stocks...")
     
     pool_results = []
     
     for i, symbol in enumerate(stocks_to_scan, 1):
-        print(f"[{i}/{len(stocks_to_scan)}] Processing {symbol}...", end=" ")
+        logger.info(f"[{i}/{len(stocks_to_scan)}] Processing {symbol}...")
         
         try:
             # Fetch stock data
             df = fetch_stock_data_by_days(symbol, days=LOOKBACK_DAYS)
             
             if df is None or df.empty:
-                print("No data")
+                logger.info("No data")
                 continue
             
             # Calculate Heiken Ashi candles
             ha_df = calculate_heiken_ashi(df)
             
             if ha_df is None or ha_df.empty:
-                print("Failed to calculate Heiken Ashi")
+                logger.info("Failed to calculate Heiken Ashi")
                 continue
             
             # Detect trend
@@ -123,9 +127,9 @@ def create_pool(output_file: str = "data/pool.csv") -> pd.DataFrame:
                 )
                 
                 if reversal_already_crossed:
-                    print(f"Trend found but reversal already crossed (Candle 3 high: {candle3_high:.2f})")
+                    logger.info(f"Trend found but reversal already crossed (Candle 3 high: {candle3_high:.2f})")
                 else:
-                    print(f"Trend found! Candle 3 high: {candle3_high:.2f}")
+                    logger.info(f"Trend found! Candle 3 high: {candle3_high:.2f}")
                     pool_results.append({
                         'symbol': symbol,
                         'candle1_date': trend['candle1_date'],
@@ -135,10 +139,10 @@ def create_pool(output_file: str = "data/pool.csv") -> pd.DataFrame:
                         'detection_date': trend['detection_date']
                     })
             else:
-                print("No trend")
+                logger.info("No trend")
         
         except Exception as e:
-            print(f"Error: {e}")
+            logger.error(f"Error: {e}")
             continue
     
     # Create DataFrame
@@ -150,12 +154,12 @@ def create_pool(output_file: str = "data/pool.csv") -> pd.DataFrame:
         
         # Save to CSV
         pool_df.to_csv(output_file, index=False)
-        print(f"\nPool creation completed. Found {len(pool_df)} stocks with trends.")
-        print(f"Results saved to {output_file}")
+        logger.info(f"\nPool creation completed. Found {len(pool_df)} stocks with trends.")
+        logger.info(f"Results saved to {output_file}")
         
         return pool_df
     else:
-        print("\nPool creation completed. No stocks with trends found.")
+        logger.info("\nPool creation completed. No stocks with trends found.")
         # Create empty CSV with headers
         empty_df = pd.DataFrame(columns=[
             'symbol', 'candle1_date', 'candle2_date', 'candle3_date',
