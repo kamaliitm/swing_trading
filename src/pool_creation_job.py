@@ -5,10 +5,13 @@ import os
 from typing import List
 from datetime import datetime
 
-from .data_fetcher import fetch_stock_data_by_days
+from .data_fetcher import fetch_stock_data_by_days, get_market_cap_crores
 from .heiken_ashi import calculate_heiken_ashi
 from .trend_detector import find_trends_in_stock
-from config.stocks import NIFTY_500_STOCKS, LOOKBACK_DAYS
+from config.stocks import (
+    NIFTY_500_STOCKS, LOOKBACK_DAYS,
+    FILTER_BY_MARKET_CAP, MARKET_CAP_MIN_CRORES, MARKET_CAP_MAX_CRORES
+)
 
 
 def check_reversal_already_crossed(
@@ -55,6 +58,7 @@ def create_pool(output_file: str = "data/pool.csv") -> pd.DataFrame:
     1. A 3-candle downward trend pattern is detected (all RED candles)
     2. The reversal signal has NOT been crossed yet (no day after Candle 1 
        where HA close > Candle 3 high)
+    3. (Optional) Market cap is within specified range if FILTER_BY_MARKET_CAP is enabled
     
     This ensures we only track stocks with active trends that haven't 
     already reversed.
@@ -66,12 +70,29 @@ def create_pool(output_file: str = "data/pool.csv") -> pd.DataFrame:
         DataFrame with stocks that have detected trends (not yet breached)
     """
     print(f"Starting pool creation job at {datetime.now()}")
-    print(f"Scanning {len(NIFTY_500_STOCKS)} stocks...")
+    
+    # Filter stocks by market cap if enabled
+    stocks_to_scan = NIFTY_500_STOCKS
+    if FILTER_BY_MARKET_CAP:
+        print(f"Market cap filtering enabled: {MARKET_CAP_MIN_CRORES} - {MARKET_CAP_MAX_CRORES} crores INR")
+        print("Filtering stocks by market cap...")
+        filtered_stocks = []
+        for symbol in NIFTY_500_STOCKS:
+            market_cap = get_market_cap_crores(symbol)
+            if market_cap is not None:
+                if MARKET_CAP_MIN_CRORES <= market_cap <= MARKET_CAP_MAX_CRORES:
+                    filtered_stocks.append(symbol)
+        stocks_to_scan = filtered_stocks
+        print(f"Found {len(stocks_to_scan)} stocks within market cap range (out of {len(NIFTY_500_STOCKS)} total)")
+    else:
+        print(f"Market cap filtering disabled - scanning all {len(NIFTY_500_STOCKS)} stocks")
+    
+    print(f"Scanning {len(stocks_to_scan)} stocks...")
     
     pool_results = []
     
-    for i, symbol in enumerate(NIFTY_500_STOCKS, 1):
-        print(f"[{i}/{len(NIFTY_500_STOCKS)}] Processing {symbol}...", end=" ")
+    for i, symbol in enumerate(stocks_to_scan, 1):
+        print(f"[{i}/{len(stocks_to_scan)}] Processing {symbol}...", end=" ")
         
         try:
             # Fetch stock data

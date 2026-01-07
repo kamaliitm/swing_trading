@@ -113,3 +113,41 @@ def get_current_price(symbol: str) -> Optional[float]:
         print(f"Error fetching current price for {symbol}: {e}")
         return None
 
+
+def get_market_cap_crores(symbol: str) -> Optional[float]:
+    """
+    Get market capitalization in crores INR for a stock.
+    
+    Args:
+        symbol: Stock symbol (e.g., "RELIANCE.NS")
+    
+    Returns:
+        Market cap in crores INR as float, or None if fetch fails
+    """
+    try:
+        ticker = yf.Ticker(symbol)
+        info = ticker.info
+        
+        # Try to get market cap from info
+        # yfinance returns market cap in base currency (INR for .NS stocks)
+        # Market cap is typically in rupees, so divide by 10^7 to get crores
+        if 'marketCap' in info and info['marketCap'] is not None:
+            market_cap_rupees = float(info['marketCap'])
+            # Convert to crores (1 crore = 10^7 rupees)
+            market_cap_crores = market_cap_rupees / 10_000_000
+            return market_cap_crores
+        
+        # Fallback: calculate from shares outstanding and current price
+        if 'sharesOutstanding' in info and 'currentPrice' in info:
+            shares = float(info['sharesOutstanding'])
+            price = float(info['currentPrice'])
+            market_cap_rupees = shares * price
+            market_cap_crores = market_cap_rupees / 10_000_000
+            return market_cap_crores
+        
+        return None
+    
+    except Exception as e:
+        print(f"Error fetching market cap for {symbol}: {e}")
+        return None
+

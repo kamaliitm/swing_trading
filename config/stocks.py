@@ -507,3 +507,8 @@ NIFTY_500_STOCKS = [
 
 # Configuration
 LOOKBACK_DAYS = 30  # Number of days to look back for trend detection
+
+# Market Cap Filtering Configuration
+FILTER_BY_MARKET_CAP = False  # Set to False to disable market cap filtering
+MARKET_CAP_MIN_CRORES = 5000  # Minimum market cap in crores INR
+MARKET_CAP_MAX_CRORES = 20000  # Maximum market cap in crores INR
