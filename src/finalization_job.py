@@ -25,7 +25,7 @@ def get_today_heiken_ashi(symbol: str) -> Optional[dict]:
             'today_close': float,  # Current HA close (calculated from current price)
             'today_high': float,   # Today's HA high (so far)
             'today_low': float,    # Today's HA low (so far)
-            'yesterday_close': float or None,  # None if not available
+            'yesterday_close': float or None,  # Yesterday's HA close
             'previous_closes': list  # List of previous days' closes (excluding today)
         }
         or None if not available
@@ -200,11 +200,9 @@ def finalize_stocks(
             # 1. Today's open < Candle 3 high (breakout hasn't happened at open)
             # 2. Current close > Candle 3 high (breakout happened)
             # 3. No previous day's CLOSE crossed above Candle 3 high (breakout didn't happen earlier)
-            #    Note: This includes yesterday's close, so checking yesterday separately is redundant
             breakout_today = False
             
             # Check if any previous day's close crossed above Candle 3 high
-            # This includes yesterday's close, so if this passes, we know yesterday was below
             previous_breakout = False
             if previous_closes:
                 for prev_close in previous_closes:
