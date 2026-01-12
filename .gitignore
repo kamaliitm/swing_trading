@@ -14,7 +14,7 @@ data/*.csv
 data/*.json
 
 # Logs
-logs/*.log
+logs/
 
 # IDE
 .vscode/
