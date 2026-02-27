@@ -6,6 +6,7 @@ import logging
 from typing import List, Optional
 from datetime import datetime
 import pytz
+import time
 
 from .data_fetcher import fetch_stock_data_by_days, get_current_price
 from .heiken_ashi import calculate_heiken_ashi
@@ -15,7 +16,7 @@ import yfinance as yf
 logger = logging.getLogger()
 
 
-def get_today_heiken_ashi(symbol: str, candle1_date: Optional[datetime] = None) -> Optional[dict]:
+def get_today_heiken_ashi(symbol: str, candle1_date: Optional[datetime] = None, prefer_alpha_vantage: bool = False) -> Optional[dict]:
     """
     Get today's current Heiken Ashi data for a stock using live price.
     
@@ -37,8 +38,16 @@ def get_today_heiken_ashi(symbol: str, candle1_date: Optional[datetime] = None) 
         or None if not available
     """
     try:
-        # Fetch recent data (last 10 days to check for previous breakouts)
-        df = fetch_stock_data_by_days(symbol, days=10)
+        # Fetch enough days so we have all trading days from candle1_date to today
+        # (needed to detect "breakout happened before today" - TIINDIA-style false positives)
+        if candle1_date is not None:
+            today_date = datetime.now().date()
+            c1_date = candle1_date.date() if hasattr(candle1_date, 'date') else pd.to_datetime(candle1_date).date()
+            days_since_c1 = (today_date - c1_date).days
+            fetch_days = max(10, days_since_c1 + 10)  # buffer for weekends/holidays
+        else:
+            fetch_days = 10
+        df = fetch_stock_data_by_days(symbol, days=fetch_days, prefer_alpha_vantage=prefer_alpha_vantage)
         
         if df is None or df.empty:
             return None
@@ -70,20 +79,19 @@ def get_today_heiken_ashi(symbol: str, candle1_date: Optional[datetime] = None) 
         previous_closes = []
         today_date = datetime.now().date()
         
-        for i in range(len(ha_df) - 1):  # Exclude last row (today)
+        for i in range(len(ha_df)):
             row_date = ha_df.index[i]
             if isinstance(row_date, datetime):
                 row_date = row_date.date()
             elif hasattr(row_date, 'date'):
                 row_date = row_date.date()
             else:
-                # Try to parse if it's a string
                 try:
                     row_date = pd.to_datetime(row_date).date()
-                except:
+                except Exception:
                     continue
             
-            # Skip if this is today
+            # Skip if this is today (so we don't double-count with live today_close)
             if row_date >= today_date:
                 continue
             
@@ -97,7 +105,7 @@ def get_today_heiken_ashi(symbol: str, candle1_date: Optional[datetime] = None) 
                 else:
                     try:
                         candle1_date_only = pd.to_datetime(candle1_date).date()
-                    except:
+                    except Exception:
                         candle1_date_only = None
                 
                 if candle1_date_only is not None and row_date <= candle1_date_only:
@@ -177,7 +185,8 @@ def get_today_heiken_ashi(symbol: str, candle1_date: Optional[datetime] = None) 
 
 def finalize_stocks(
     pool_file: str = "data/pool.csv",
-    output_file: str = "data/final_stocks.csv"
+    output_file: str = "data/final_stocks.csv",
+    prefer_alpha_vantage: bool = False
 ) -> pd.DataFrame:
     """
     Finalize stocks from pool that meet buy signal criteria.
@@ -189,6 +198,7 @@ def finalize_stocks(
     Args:
         pool_file: Path to pool CSV file
         output_file: Path to output CSV file
+        prefer_alpha_vantage: If True, prefer Alpha Vantage over yfinance for data fetching
     
     Returns:
         DataFrame with final stocks ready for investment
@@ -222,6 +232,7 @@ def finalize_stocks(
     logger.info(f"Checking {len(pool_df)} stocks from pool...")
     
     final_stocks = []
+    REQUEST_DELAY = 2.0  # Delay between requests in seconds to avoid rate limiting (increased for yfinance)
     
     for idx, row in pool_df.iterrows():
         symbol = row['symbol']
@@ -237,9 +248,13 @@ def finalize_stocks(
         
         logger.info(f"Checking {symbol}...")
         
+        # Add delay between requests to avoid rate limiting (except for first request)
+        if idx > 0:
+            time.sleep(REQUEST_DELAY)
+        
         try:
             # Get today's Heiken Ashi data (pass candle1_date to filter previous_closes)
-            today_ha = get_today_heiken_ashi(symbol, candle1_date=candle1_date)
+            today_ha = get_today_heiken_ashi(symbol, candle1_date=candle1_date, prefer_alpha_vantage=prefer_alpha_vantage)
             
             if today_ha is None:
                 logger.warning("Failed to get today's Heiken Ashi data")

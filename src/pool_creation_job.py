@@ -5,6 +5,7 @@ import os
 import logging
 from typing import List
 from datetime import datetime
+import time
 
 from .data_fetcher import fetch_stock_data_by_days, get_market_cap_crores
 from .heiken_ashi import calculate_heiken_ashi
@@ -54,7 +55,7 @@ def check_reversal_already_crossed(
     return False
 
 
-def create_pool(output_file: str = "data/pool.csv") -> pd.DataFrame:
+def create_pool(output_file: str = "data/pool.csv", prefer_alpha_vantage: bool = False) -> pd.DataFrame:
     """
     Create pool of stocks that satisfy the trend criteria.
     
@@ -94,13 +95,18 @@ def create_pool(output_file: str = "data/pool.csv") -> pd.DataFrame:
     logger.info(f"Scanning {len(stocks_to_scan)} stocks...")
     
     pool_results = []
+    REQUEST_DELAY = 2.0  # Delay between requests in seconds to avoid rate limiting (increased for yfinance)
     
     for i, symbol in enumerate(stocks_to_scan, 1):
         logger.info(f"[{i}/{len(stocks_to_scan)}] Processing {symbol}...")
         
+        # Add delay between requests to avoid rate limiting (except for first request)
+        if i > 1:
+            time.sleep(REQUEST_DELAY)
+        
         try:
             # Fetch stock data
-            df = fetch_stock_data_by_days(symbol, days=LOOKBACK_DAYS)
+            df = fetch_stock_data_by_days(symbol, days=LOOKBACK_DAYS, prefer_alpha_vantage=prefer_alpha_vantage)
             
             if df is None or df.empty:
                 logger.info("No data")

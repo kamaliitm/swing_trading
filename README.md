@@ -17,7 +17,7 @@ Buy signals are generated when the current price crosses above **Candle 3's high
 swing_trading/
 ├── src/
 │   ├── __init__.py
-│   ├── data_fetcher.py          # Fetch stock data from yfinance
+│   ├── data_fetcher.py          # Fetch stock data (yfinance + nsepy fallback)
 │   ├── heiken_ashi.py           # Calculate Heiken Ashi candles
 │   ├── trend_detector.py        # Detect 3-candle trends
 │   ├── pool_creation_job.py    # Pool creation job logic
@@ -33,6 +33,7 @@ swing_trading/
 ├── logs/                        # Log files (created automatically)
 ├── requirements.txt
 ├── crontab.example              # Example cron configuration
+├── DATA_SOURCES.md              # Data sources and fallback strategy
 └── README.md
 ```
 
@@ -180,7 +181,8 @@ This will:
 
 ## Notes
 
-- The system uses yfinance for stock data (free, but may have rate limits)
+- **Data Sources**: The system uses `yfinance` as primary source with automatic fallback to `nsepy` for NSE stocks when rate limited. See [DATA_SOURCES.md](DATA_SOURCES.md) for details.
 - Stock symbols must include `.NS` suffix for Indian stocks (e.g., `RELIANCE.NS`)
+- The system includes rate limiting protection: retry logic with exponential backoff and request throttling
 - The system automatically skips weekends and non-trading days
 - For production use, consider adding holiday calendar support

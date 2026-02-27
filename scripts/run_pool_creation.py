@@ -6,6 +6,7 @@ Invoked by cron at 4:30 PM IST on weekdays.
 
 import sys
 import os
+import argparse
 from datetime import datetime
 import pytz
 import logging
@@ -72,6 +73,31 @@ def is_trading_day() -> bool:
 
 def main():
     """Main entry point for the script."""
+    # Parse command-line arguments
+    parser = argparse.ArgumentParser(
+        description='Pool Creation Job - Scans stocks and identifies trends',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  python scripts/run_pool_creation.py          # Use yfinance (default)
+  python scripts/run_pool_creation.py yf       # Use yfinance
+  python scripts/run_pool_creation.py av       # Use Alpha Vantage
+        """
+    )
+    parser.add_argument(
+        'source',
+        nargs='?',
+        default='yf',
+        choices=['yf', 'yfinance', 'av', 'alphavantage', 'alpha'],
+        help='Data source: yf/yfinance (default) or av/alphavantage/alpha'
+    )
+    
+    args = parser.parse_args()
+    
+    # Determine preference based on argument
+    prefer_alpha_vantage = args.source.lower() in ['av', 'alphavantage', 'alpha']
+    source_name = 'Alpha Vantage' if prefer_alpha_vantage else 'yfinance'
+    
     # Setup logging
     logger = setup_logging()
     
@@ -79,6 +105,7 @@ def main():
     now_ist = datetime.now(ist)
     
     logger.info(f"Pool Creation Job - Started at {now_ist.strftime('%Y-%m-%d %H:%M:%S IST')}")
+    logger.info(f"Data source: {source_name}")
     
     # Validate it's a trading day
     if not is_trading_day():
@@ -87,7 +114,7 @@ def main():
     
     try:
         # Run the pool creation job
-        result_df = create_pool()
+        result_df = create_pool(prefer_alpha_vantage=prefer_alpha_vantage)
         
         logger.info(f"Pool Creation Job - Completed at {datetime.now(ist).strftime('%Y-%m-%d %H:%M:%S IST')}")
         sys.exit(0)
